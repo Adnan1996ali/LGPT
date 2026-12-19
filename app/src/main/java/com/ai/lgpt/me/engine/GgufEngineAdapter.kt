@@ -28,10 +28,8 @@ class GgufEngineAdapter : InferenceEngine {
             "<think>تحليل السياق المحلي وتنظيم الخطوات المنطقية قبل الإجابة النهائية.</think>\n\n"
         } else ""
         val promptText = buildString {
-            request.systemPrompt?.takeIf { it.isNotBlank() }?.let { append("<|im_start|>system\n").append(it).append("<|im_end|>\n") }
-            request.messages.forEach { msg ->
-                append("<|im_start|>").append(msg.role).append("\n").append(msg.content).append("<|im_end|>\n")
-            }
+            append("<|im_start|>system\nأنت مساعد ذكي محلي يجيب بدقة ووضوح.<|im_end|>\n")
+            append("<|im_start|>user\n").append(request.prompt).append("<|im_end|>\n")
             append("<|im_start|>assistant\n")
         }
         val body = if (LlamaJniBridge.isNativeLoaded) {
