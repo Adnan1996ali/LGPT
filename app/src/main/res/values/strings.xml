@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LGPT</string>
+    <string name="new_chat">محادثة جديدة</string>
+    <string name="search_chats">البحث في المحادثات…</string>
+    <string name="message_placeholder">اكتب رسالتك هنا…</string>
+    <string name="deep_thinking">تفكير عميق</string>
+    <string name="web_search">بحث ويب</string>
+    <string name="settings_title">الإعدادات</string>
+    <string name="section_model_settings">إعدادات النموذج</string>
+    <string name="section_app_settings">إعدادات التطبيق والواجهة</string>
+    <string name="rag_collections">مجموعات المعرفة (RAG)</string>
+</resources>

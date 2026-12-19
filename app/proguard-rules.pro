@@ -1,0 +1,3 @@
+-keep class com.ai.lgpt.me.engine.LlamaJniBridge { *; }
+-keep class com.ai.lgpt.me.tools.** { *; }
+-keep class com.ai.lgpt.me.data.model.** { *; }
