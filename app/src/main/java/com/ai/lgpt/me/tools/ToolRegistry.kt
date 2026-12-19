@@ -76,7 +76,7 @@ private class RagSearchTool(private val ragEngine: LocalRagEngine) : LgptToolAda
         val raw = matches.joinToString("\n---\n") {
             "[${it.collectionName} / ${it.documentTitle}] (${String.format(Locale.US, "%.2f", it.score)})\n${it.excerpt}"
         }
-        return ToolInvocationRecord(toolName = descriptor.displayNameAr, argsJson = "{\"query\":\"$query\"}", resultSummary = summary, rawResult = raw)
+        return ToolInvocationRecord(toolName = descriptor.displayNameAr, argumentsJson = "{\"query\":\"$query\"}", resultSummary = summary, rawResult = raw)
     }
 }
 
@@ -90,7 +90,7 @@ private class LocalClockTool : LgptToolAdapter {
 
     override suspend fun execute(args: Map<String, String>): ToolInvocationRecord {
         val formatted = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
-        return ToolInvocationRecord(toolName = descriptor.displayNameAr, argsJson = "{}", resultSummary = formatted, rawResult = formatted)
+        return ToolInvocationRecord(toolName = descriptor.displayNameAr, argumentsJson = "{}", resultSummary = formatted, rawResult = formatted)
     }
 }
 
@@ -104,7 +104,7 @@ private class LocalCalculatorTool : LgptToolAdapter {
 
     override suspend fun execute(args: Map<String, String>): ToolInvocationRecord {
         val expr = args["expression"].orEmpty()
-        return ToolInvocationRecord(toolName = descriptor.displayNameAr, argsJson = "{\"expression\":\"$expr\"}", resultSummary = "جاهز للتقييم: $expr", rawResult = expr)
+        return ToolInvocationRecord(toolName = descriptor.displayNameAr, argumentsJson = "{\"expression\":\"$expr\"}", resultSummary = "جاهز للتقييم: $expr", rawResult = expr)
     }
 }
 
