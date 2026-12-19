@@ -1,9 +1,10 @@
 package com.ai.lgpt.me.engine
 
 object LlamaJniBridge {
-    init {
+    val isNativeLoaded: Boolean = runCatching {
         System.loadLibrary("lgpt_native")
-    }
+        true
+    }.getOrDefault(false)
 
     external fun nativeLoadModel(modelPath: String, contextLength: Int, threads: Int): Boolean
     external fun nativeGenerate(prompt: String, maxTokens: Int): String

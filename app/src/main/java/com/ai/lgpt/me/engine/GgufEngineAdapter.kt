@@ -27,7 +27,18 @@ class GgufEngineAdapter : InferenceEngine {
         val prefix = if (request.deepThinking) {
             "<think>تحليل السياق المحلي وتنظيم الخطوات المنطقية قبل الإجابة النهائية.</think>\n\n"
         } else ""
-        val body = LlamaJniBridge.nativeGenerate(prompt, 512)
+        val promptText = buildString {
+            request.systemPrompt?.takeIf { it.isNotBlank() }?.let { append("<|im_start|>system\n").append(it).append("<|im_end|>\n") }
+            request.messages.forEach { msg ->
+                append("<|im_start|>").append(msg.role).append("\n").append(msg.content).append("<|im_end|>\n")
+            }
+            append("<|im_start|>assistant\n")
+        }
+        val body = if (LlamaJniBridge.isNativeLoaded) {
+            LlamaJniBridge.nativeGenerate(promptText, 512)
+        } else {
+            "تعذر تحميل المكتبة الأصلية lgpt_native."
+        }
         for (token in (prefix + body).split(" ")) {
             if (stopFlag.get() || (LlamaJniBridge.isNativeLoaded && LlamaJniBridge.nativeIsStopRequested())) break
             emit("$token ")
