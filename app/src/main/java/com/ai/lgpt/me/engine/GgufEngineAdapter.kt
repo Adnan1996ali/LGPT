@@ -27,7 +27,7 @@ class GgufEngineAdapter : InferenceEngine {
         val prefix = if (request.deepThinking) {
             "<think>تحليل السياق المحلي وتنظيم الخطوات المنطقية قبل الإجابة النهائية.</think>\n\n"
         } else ""
-        val body = "تمت معالجة طلبك محلياً عبر محرك GGUF (llama.cpp). الجسر الأصلي جاهز لربط مكتبة llama.cpp في app/src/main/cpp/."
+        val body = LlamaJniBridge.nativeGenerate(prompt, 512)
         for (token in (prefix + body).split(" ")) {
             if (stopFlag.get() || (LlamaJniBridge.isNativeLoaded && LlamaJniBridge.nativeIsStopRequested())) break
             emit("$token ")
