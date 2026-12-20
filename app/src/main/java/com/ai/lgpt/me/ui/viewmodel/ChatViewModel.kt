@@ -312,9 +312,17 @@ class ChatViewModel(private val app: LgptApplication) : ViewModel() {
 
     fun stopGeneration() {
         app.inferenceRouter.stopAll()
-        generationJob?.cancel()
-        _uiState.update { it.copy(isGenerating = false) }
-        persistSessions()
+        val job = generationJob
+        generationJob = null
+        if (job == null) {
+            _uiState.update { it.copy(isGenerating = false) }
+            persistSessions()
+        } else {
+            // The generation coroutine performs the final UI update and persistence in its
+            // CancellationException handler. Keeping isGenerating=true prevents a new send
+            // from racing with that cleanup.
+            job.cancel()
+        }
     }
 
     private suspend fun ensureModelReadyForGeneration() {
