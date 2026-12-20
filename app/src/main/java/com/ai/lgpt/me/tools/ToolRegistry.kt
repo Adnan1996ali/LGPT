@@ -149,11 +149,59 @@ private object SafeExpressionEvaluator {
         require(cleaned.length in 1..200) { "التعبير طويل أو فارغ" }
         require(cleaned.all { it.isDigit() || it in "+-*/()." }) { "التعبير يحتوي رموزاً غير مسموحة" }
 
-        var pos = 0
-        fun peek(): Char? = cleaned.getOrNull(pos)
-        fun skipWs() { while (peek()?.isWhitespace() == true) pos++ }
+        val parser = ExpressionParser(cleaned)
+        val result = parser.parseSum()
+        require(parser.finished) { "يوجد نص زائد في نهاية التعبير" }
+        require(result.isFinite()) { "نتيجة غير صالحة" }
+        return result
+    }
 
-        fun parsePrimary(): Double {
+    private class ExpressionParser(private val text: String) {
+        var pos: Int = 0
+            private set
+
+        val finished: Boolean
+            get() {
+                skipWs()
+                return pos == text.length
+            }
+
+        private fun peek(): Char? = text.getOrNull(pos)
+
+        private fun skipWs() {
+            while (peek()?.isWhitespace() == true) pos++
+        }
+
+        fun parseSum(): Double {
+            var value = parseProduct()
+            while (true) {
+                skipWs()
+                when (peek()) {
+                    '+' -> { pos++; value += parseProduct() }
+                    '-' -> { pos++; value -= parseProduct() }
+                    else -> return value
+                }
+            }
+        }
+
+        private fun parseProduct(): Double {
+            var value = parsePrimary()
+            while (true) {
+                skipWs()
+                when (peek()) {
+                    '*' -> { pos++; value *= parsePrimary() }
+                    '/' -> {
+                        pos++
+                        val d = parsePrimary()
+                        require(d != 0.0) { "القسمة على صفر" }
+                        value /= d
+                    }
+                    else -> return value
+                }
+            }
+        }
+
+        private fun parsePrimary(): Double {
             skipWs()
             when (val c = peek()) {
                 '(' -> {
@@ -173,45 +221,10 @@ private object SafeExpressionEvaluator {
                     val start = pos
                     while (peek()?.let { it.isDigit() || it == '.' } == true) pos++
                     require(pos > start) { "رقم غير صالح" }
-                    return cleaned.substring(start, pos).toDoubleOrNull() ?: error("رقم غير صالح")
+                    return text.substring(start, pos).toDoubleOrNull() ?: error("رقم غير صالح")
                 }
             }
         }
-
-        fun parseProduct(): Double {
-            var value = parsePrimary()
-            while (true) {
-                skipWs()
-                when (peek()) {
-                    '*' -> { pos++; value *= parsePrimary() }
-                    '/' -> {
-                        pos++
-                        val d = parsePrimary()
-                        require(d != 0.0) { "القسمة على صفر" }
-                        value /= d
-                    }
-                    else -> return value
-                }
-            }
-        }
-
-        fun parseSum(): Double {
-            var value = parseProduct()
-            while (true) {
-                skipWs()
-                when (peek()) {
-                    '+' -> { pos++; value += parseProduct() }
-                    '-' -> { pos++; value -= parseProduct() }
-                    else -> return value
-                }
-            }
-        }
-
-        val result = parseSum()
-        skipWs()
-        require(pos == cleaned.length) { "يوجد نص زائد في نهاية التعبير" }
-        require(result.isFinite()) { "نتيجة غير صالحة" }
-        return result
     }
 }
 
