@@ -25,6 +25,7 @@ fun LgptRootScreen(viewModel: ChatViewModel) {
             onBack = { viewModel.openSettings(false) },
             onUpdateSettings = viewModel::updateSettings,
             onPickModelUri = viewModel::onModelFileSelected,
+            onReloadModel = viewModel::reloadModel,
             onToggleRagCollection = viewModel::toggleRagCollection,
             onAddRagDocument = viewModel::addRagDocument
         )

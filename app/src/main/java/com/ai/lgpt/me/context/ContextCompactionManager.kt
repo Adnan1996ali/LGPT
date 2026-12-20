@@ -3,6 +3,7 @@ package com.ai.lgpt.me.context
 import com.ai.lgpt.me.data.model.ChatMessage
 import com.ai.lgpt.me.data.model.ChatSession
 import com.ai.lgpt.me.data.model.ContextUsageSnapshot
+import com.ai.lgpt.me.data.model.MessageRole
 
 enum class CompactionDecision {
     NONE,
@@ -25,9 +26,14 @@ object TokenEstimator {
         return ((arabicChars / 2.2) + (otherChars / 3.8)).toInt().coerceAtLeast(1)
     }
 
+    fun estimateMessageTokens(message: ChatMessage): Int {
+        val attachmentPenalty = if (!message.attachmentUri.isNullOrBlank()) 24 else 0
+        return estimate(message.content) + estimate(message.thinkingTrace.orEmpty()) + attachmentPenalty + 6
+    }
+
     fun estimateSessionTokens(session: ChatSession, transientRagContext: String = ""): Int {
         val summaryTokens = estimate(session.compressedContextSummary)
-        val messagesTokens = session.messages.sumOf { estimate(it.content) + estimate(it.thinkingTrace.orEmpty()) + 6 }
+        val messagesTokens = session.messages.sumOf { estimateMessageTokens(it) }
         return summaryTokens + messagesTokens + estimate(transientRagContext)
     }
 }
@@ -81,8 +87,14 @@ class ContextCompactionManager {
         val tailMessages = session.messages.takeLast(keepRawTailCount)
 
         val newDigest = olderMessages.joinToString(" | ") { msg ->
-            val tag = if (msg.role.name == "USER") "م" else "ن"
-            "$tag: ${msg.content.replace(Regex("\\s+"), " ").trim().take(140)}"
+            val tag = when (msg.role) {
+                MessageRole.USER -> "المستخدم"
+                MessageRole.ASSISTANT -> "المساعد"
+                MessageRole.SYSTEM -> "النظام"
+                MessageRole.TOOL -> "أداة"
+            }
+            val body = msg.content.replace(Regex("\\s+"), " ").trim().take(180)
+            "$tag: $body"
         }
 
         val merged = mergeCumulativeSummary(
@@ -107,23 +119,42 @@ class ContextCompactionManager {
         else combined.take(maxChars / 3) + " ... " + combined.takeLast((maxChars * 2) / 3)
     }
 
+    /**
+     * Builds the conversation context to be passed to the model engine.
+     * The engine is responsible for wrapping it in the model-specific chat template.
+     */
     fun buildPromptWithCompactedContext(
         session: ChatSession,
         transientRagSnippet: String,
         deepThinking: Boolean
     ): String = buildString {
-        appendLine("[تعليمات النظام]")
-        appendLine("أنت مساعد ذكاء اصطناعي محلي سريع ودقيق يعمل ضمن تطبيق LGPT.")
-        if (deepThinking) appendLine("فكّر بعمق وبخطوات واضحة قبل تقديم الإجابة النهائية.")
         if (session.compressedContextSummary.isNotBlank()) {
-            appendLine("\n[سياق سابق مضغوط تراكمياً (#${session.compactionCount})]")
-            appendLine(session.compressedContextSummary)
+            appendLine("[سياق سابق مضغوط تراكمياً - عدد مرات الضغط: ${session.compactionCount}]")
+            appendLine(session.compressedContextSummary.trim())
+            appendLine()
         }
         if (transientRagSnippet.isNotBlank()) {
-            appendLine("\n[مقاطع مسترجعة مؤقتاً من RAG]")
-            appendLine(transientRagSnippet)
+            appendLine("[مقاطع مسترجعة مؤقتاً من RAG المحلي (استخدمها فقط إذا كانت ذات صلة)]")
+            appendLine(transientRagSnippet.trim())
+            appendLine()
         }
-        appendLine("\n[الرسائل الأخيرة]")
-        session.messages.forEach { appendLine("${it.role.name}: ${it.content}") }
-    }
+        if (deepThinking) {
+            appendLine("[تعليمات نمط الإجابة]")
+            appendLine("فعّل التفكير العميق: حلّل السؤال، راجع السياق، ثم قدّم إجابة نهائية واضحة.")
+            appendLine()
+        }
+        appendLine("[سجل المحادثة الحالي]")
+        session.messages.forEach { msg ->
+            val role = when (msg.role) {
+                MessageRole.USER -> "المستخدم"
+                MessageRole.ASSISTANT -> "المساعد"
+                MessageRole.SYSTEM -> "النظام"
+                MessageRole.TOOL -> "أداة"
+            }
+            val content = msg.content.trim()
+            if (content.isNotBlank()) {
+                appendLine("$role: $content")
+            }
+        }
+    }.trim()
 }

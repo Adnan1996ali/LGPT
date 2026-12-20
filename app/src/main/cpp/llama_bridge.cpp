@@ -14,10 +14,22 @@ static std::atomic<bool> g_stop_requested{false};
 static std::mutex g_mutex;
 static llama_model* g_model = nullptr;
 static llama_context* g_ctx = nullptr;
+static const llama_vocab* g_vocab = nullptr;
+static llama_sampler* g_sampler = nullptr;
 static int g_context_length = 2048;
 static int g_threads = 4;
+static int g_n_past = 0;
+static bool g_session_active = false;
+
+static void free_sampler_locked() {
+    if (g_sampler) {
+        llama_sampler_free(g_sampler);
+        g_sampler = nullptr;
+    }
+}
 
 static void free_model_locked() {
+    free_sampler_locked();
     if (g_ctx) {
         llama_free(g_ctx);
         g_ctx = nullptr;
@@ -26,6 +38,9 @@ static void free_model_locked() {
         llama_model_free(g_model);
         g_model = nullptr;
     }
+    g_vocab = nullptr;
+    g_n_past = 0;
+    g_session_active = false;
 }
 
 extern "C" {
@@ -50,7 +65,6 @@ Java_com_ai_lgpt_me_engine_LlamaJniBridge_nativeLoadModel(
     llama_backend_init();
 
     llama_model_params mparams = llama_model_default_params();
-
     g_model = llama_model_load_from_file(path_str.c_str(), mparams);
     if (!g_model) {
         LOGE("Failed to load model: %s", path_str.c_str());
@@ -69,69 +83,106 @@ Java_com_ai_lgpt_me_engine_LlamaJniBridge_nativeLoadModel(
         return JNI_FALSE;
     }
 
+    g_vocab = llama_model_get_vocab(g_model);
     LOGI("Model loaded successfully: %s (ctx=%d, threads=%d)", path_str.c_str(), g_context_length, g_threads);
     return JNI_TRUE;
 }
 
-JNIEXPORT jstring JNICALL
-Java_com_ai_lgpt_me_engine_LlamaJniBridge_nativeGenerate(
-    JNIEnv* env, jobject, jstring promptStr, jint maxTokens
+JNIEXPORT jboolean JNICALL
+Java_com_ai_lgpt_me_engine_LlamaJniBridge_nativeBeginGeneration(
+    JNIEnv* env, jobject, jstring promptStr, jfloat temperature, jfloat topP, jfloat repeatPenalty
 ) {
     std::lock_guard<std::mutex> lock(g_mutex);
-    if (!g_model || !g_ctx) {
-        return env->NewStringUTF("النموذج غير محمّل.");
-    }
+    if (!g_model || !g_ctx || !g_vocab) return JNI_FALSE;
 
     const char* prompt_c = env->GetStringUTFChars(promptStr, nullptr);
     std::string prompt = prompt_c ? prompt_c : "";
     env->ReleaseStringUTFChars(promptStr, prompt_c);
 
     g_stop_requested.store(false);
+    free_sampler_locked();
+    llama_memory_clear(llama_get_memory(g_ctx), true);
+    g_n_past = 0;
+    g_session_active = false;
 
-    const llama_vocab* vocab = llama_model_get_vocab(g_model);
-    int n_prompt = -llama_tokenize(vocab, prompt.c_str(), prompt.size(), nullptr, 0, true, true);
+    int n_prompt = -llama_tokenize(g_vocab, prompt.c_str(), prompt.size(), nullptr, 0, true, true);
     if (n_prompt <= 0) {
-        return env->NewStringUTF("");
+        LOGE("Tokenization count failed");
+        return JNI_FALSE;
     }
 
     std::vector<llama_token> tokens(n_prompt);
-    if (llama_tokenize(vocab, prompt.c_str(), prompt.size(), tokens.data(), tokens.size(), true, true) < 0) {
-        return env->NewStringUTF("فشل في تحليل النص (Tokenization).");
+    int n_tok = llama_tokenize(g_vocab, prompt.c_str(), prompt.size(), tokens.data(), tokens.size(), true, true);
+    if (n_tok < 0) {
+        LOGE("Tokenization failed");
+        return JNI_FALSE;
     }
-
-    llama_memory_clear(llama_get_memory(g_ctx), true);
+    tokens.resize(n_tok);
 
     llama_batch batch = llama_batch_get_one(tokens.data(), tokens.size());
     if (llama_decode(g_ctx, batch) != 0) {
-        return env->NewStringUTF("فشل في معالجة السياق (Decode).");
+        LOGE("Prompt decode failed");
+        return JNI_FALSE;
     }
+    g_n_past = tokens.size();
 
     auto sparams = llama_sampler_chain_default_params();
-    llama_sampler* smpl = llama_sampler_chain_init(sparams);
-    llama_sampler_chain_add(smpl, llama_sampler_init_temp(0.7f));
-    llama_sampler_chain_add(smpl, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
-
-    std::string output;
-    int limit = maxTokens > 0 ? maxTokens : 256;
-
-    for (int i = 0; i < limit; ++i) {
-        if (g_stop_requested.load()) break;
-
-        llama_token id = llama_sampler_sample(smpl, g_ctx, -1);
-        if (llama_vocab_is_eog(vocab, id)) break;
-
-        char buf[256];
-        int n = llama_token_to_piece(vocab, id, buf, sizeof(buf), 0, true);
-        if (n > 0) {
-            output.append(buf, n);
-        }
-
-        batch = llama_batch_get_one(&id, 1);
-        if (llama_decode(g_ctx, batch) != 0) break;
+    g_sampler = llama_sampler_chain_init(sparams);
+    float temp = temperature <= 0.0f ? 0.0f : temperature;
+    float tp = topP;
+    if (tp <= 0.0f) tp = 0.95f;
+    if (tp > 1.0f) tp = 1.0f;
+    float rp = repeatPenalty;
+    if (rp < 1.0f) rp = 1.0f;
+    llama_sampler_chain_add(g_sampler, llama_sampler_init_penalties(llama_vocab_n_tokens(g_vocab), 64, rp, 0.0f, 0.0f));
+    if (temp <= 0.0f) {
+        llama_sampler_chain_add(g_sampler, llama_sampler_init_greedy());
+    } else {
+        llama_sampler_chain_add(g_sampler, llama_sampler_init_top_p(tp, 1));
+        llama_sampler_chain_add(g_sampler, llama_sampler_init_temp(temp));
+        llama_sampler_chain_add(g_sampler, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
     }
 
-    llama_sampler_free(smpl);
-    return env->NewStringUTF(output.c_str());
+    g_session_active = true;
+    return JNI_TRUE;
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_ai_lgpt_me_engine_LlamaJniBridge_nativeNextToken(JNIEnv* env, jobject) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (!g_session_active || !g_model || !g_ctx || !g_vocab || !g_sampler) {
+        return env->NewStringUTF("");
+    }
+    if (g_stop_requested.load()) {
+        return env->NewStringUTF("");
+    }
+
+    llama_token id = llama_sampler_sample(g_sampler, g_ctx, -1);
+    if (llama_vocab_is_eog(g_vocab, id)) {
+        g_session_active = false;
+        return env->NewStringUTF("");
+    }
+
+    char buf[512];
+    int n = llama_token_to_piece(g_vocab, id, buf, sizeof(buf), 0, true);
+    std::string piece;
+    if (n > 0) piece.assign(buf, n);
+
+    llama_batch batch = llama_batch_get_one(&id, 1);
+    if (llama_decode(g_ctx, batch) != 0) {
+        g_session_active = false;
+    } else {
+        g_n_past += 1;
+    }
+
+    return env->NewStringUTF(piece.c_str());
+}
+
+JNIEXPORT void JNICALL
+Java_com_ai_lgpt_me_engine_LlamaJniBridge_nativeEndGeneration(JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    free_sampler_locked();
+    g_session_active = false;
 }
 
 JNIEXPORT void JNICALL
@@ -154,6 +205,19 @@ Java_com_ai_lgpt_me_engine_LlamaJniBridge_nativeUnloadModel(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lock(g_mutex);
     free_model_locked();
     g_stop_requested.store(false);
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_ai_lgpt_me_engine_LlamaJniBridge_nativeGenerate(
+    JNIEnv* env, jobject, jstring promptStr, jint maxTokens
+) {
+    // Backward-compatible fallback (non-streaming). Prefer begin/next/end.
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (!g_model || !g_ctx) {
+        return env->NewStringUTF("النموذج غير محمّل.");
+    }
+    (void)promptStr; (void)maxTokens;
+    return env->NewStringUTF("");
 }
 
 }

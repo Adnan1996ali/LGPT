@@ -28,6 +28,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onUpdateSettings: (AppSettings) -> Unit,
     onPickModelUri: (Uri) -> Unit,
+    onReloadModel: () -> Unit,
     onToggleRagCollection: (String, Boolean) -> Unit,
     onAddRagDocument: (String, String, String) -> Unit
 ) {
@@ -58,13 +59,26 @@ fun SettingsScreen(
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("الملف: ${model.modelDisplayName}", fontWeight = FontWeight.SemiBold)
                         Text("التنسيق: ${model.modelFormat.labelAr}", style = MaterialTheme.typography.bodySmall)
-                        Button(onClick = { modelPicker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) {
-                            Icon(Icons.Default.FolderOpen, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("اختيار نموذج محلي (.gguf / .task / .bin)")
+                        Text("المسار المحلي: ${if (model.resolvedLocalPath.isBlank()) "(لم يتم التحميل بعد)" else model.resolvedLocalPath}", style = MaterialTheme.typography.bodySmall)
+                        if (uiState.isModelLoading) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            Text("جارٍ نسخ/تحميل النموذج...", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { modelPicker.launch(arrayOf("*/*")) }, modifier = Modifier.weight(1f), enabled = !uiState.isModelLoading) {
+                                Icon(Icons.Default.FolderOpen, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("اختيار نموذج محلي (.gguf / .task / .bin)")
+                            }
+                            OutlinedButton(onClick = onReloadModel, enabled = !uiState.isModelLoading) {
+                                Text("إعادة التحميل")
+                            }
                         }
                         if (!uiState.storageNotice.isNullOrBlank()) {
                             Text(uiState.storageNotice, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        }
+                        if (!uiState.modelLoadError.isNullOrBlank()) {
+                            Text(uiState.modelLoadError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                         }
                         Text("وضع التخزين", fontWeight = FontWeight.SemiBold)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

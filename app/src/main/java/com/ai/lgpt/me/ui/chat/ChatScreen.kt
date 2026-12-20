@@ -54,7 +54,13 @@ fun ChatScreen(
                 title = {
                     Column {
                         Text(uiState.activeSession?.title ?: "LGPT", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text(uiState.settings.modelSettings.modelDisplayName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val status = when {
+                            uiState.isModelLoading -> "جاري تحميل النموذج..."
+                            uiState.modelLoadError != null -> "خطأ في تحميل النموذج"
+                            uiState.isModelReady -> "النموذج جاهز"
+                            else -> uiState.settings.modelSettings.modelDisplayName
+                        }
+                        Text(status, style = MaterialTheme.typography.labelSmall, color = if (uiState.modelLoadError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 },
                 navigationIcon = { IconButton(onClick = onOpenDrawer) { Icon(Icons.Default.Menu, contentDescription = "القائمة") } },
@@ -79,6 +85,11 @@ fun ChatScreen(
                 }
             }
 
+            if (uiState.modelLoadError != null) {
+                Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    Text(uiState.modelLoadError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.padding(10.dp))
+                }
+            }
             AnimatedVisibility(visible = uiState.compactionNotice != null) {
                 Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().padding(12.dp)) {
                     Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {

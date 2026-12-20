@@ -103,8 +103,115 @@ private class LocalCalculatorTool : LgptToolAdapter {
     )
 
     override suspend fun execute(args: Map<String, String>): ToolInvocationRecord {
-        val expr = args["expression"].orEmpty()
-        return ToolInvocationRecord(toolName = descriptor.displayNameAr, argumentsJson = "{\"expression\":\"$expr\"}", resultSummary = "جاهز للتقييم: $expr", rawResult = expr)
+        val expr = args["expression"].orEmpty().trim()
+        if (expr.isBlank()) {
+            return ToolInvocationRecord(
+                toolName = descriptor.displayNameAr,
+                argumentsJson = "{\"expression\":\"$expr\"}",
+                resultSummary = "لم يتم تقديم تعبير حسابي.",
+                rawResult = "EMPTY_EXPRESSION",
+                isSuccess = false
+            )
+        }
+        val result = runCatching { SafeExpressionEvaluator.evaluate(expr) }
+        return result.fold(
+            onSuccess = { value ->
+                val text = if (value == value.toLong().toDouble() && value.isFinite()) value.toLong().toString() else String.format(Locale.US, "%.6f", value)
+                ToolInvocationRecord(
+                    toolName = descriptor.displayNameAr,
+                    argumentsJson = "{\"expression\":\"$expr\"}",
+                    resultSummary = "$expr = $text",
+                    rawResult = text
+                )
+            },
+            onFailure = { err ->
+                ToolInvocationRecord(
+                    toolName = descriptor.displayNameAr,
+                    argumentsJson = "{\"expression\":\"$expr\"}",
+                    resultSummary = "تعذّر حساب التعبير: ${err.message ?: "خطأ في الصياغة"}",
+                    rawResult = "EVAL_ERROR",
+                    isSuccess = false
+                )
+            }
+        )
+    }
+}
+
+private object SafeExpressionEvaluator {
+    fun evaluate(input: String): Double {
+        val cleaned = input
+            .replace('×', '*')
+            .replace('÷', '/')
+            .replace('−', '-')
+            .replace('٫', '.')
+            .replace('،', '.')
+            .replace(Regex("\\s+"), "")
+        require(cleaned.length in 1..200) { "التعبير طويل أو فارغ" }
+        require(cleaned.all { it.isDigit() || it in "+-*/()." }) { "التعبير يحتوي رموزاً غير مسموحة" }
+
+        var pos = 0
+        fun peek(): Char? = cleaned.getOrNull(pos)
+        fun skipWs() { while (peek()?.isWhitespace() == true) pos++ }
+
+        fun parsePrimary(): Double {
+            skipWs()
+            when (val c = peek()) {
+                '(' -> {
+                    pos++
+                    val v = parseSum()
+                    skipWs()
+                    require(peek() == ')') { "قوس غير مغلق" }
+                    pos++
+                    return v
+                }
+                '+', '-' -> {
+                    pos++
+                    val v = parsePrimary()
+                    return if (c == '-') -v else v
+                }
+                else -> {
+                    val start = pos
+                    while (peek()?.let { it.isDigit() || it == '.' } == true) pos++
+                    require(pos > start) { "رقم غير صالح" }
+                    return cleaned.substring(start, pos).toDoubleOrNull() ?: error("رقم غير صالح")
+                }
+            }
+        }
+
+        fun parseProduct(): Double {
+            var value = parsePrimary()
+            while (true) {
+                skipWs()
+                when (peek()) {
+                    '*' -> { pos++; value *= parsePrimary() }
+                    '/' -> {
+                        pos++
+                        val d = parsePrimary()
+                        require(d != 0.0) { "القسمة على صفر" }
+                        value /= d
+                    }
+                    else -> return value
+                }
+            }
+        }
+
+        fun parseSum(): Double {
+            var value = parseProduct()
+            while (true) {
+                skipWs()
+                when (peek()) {
+                    '+' -> { pos++; value += parseProduct() }
+                    '-' -> { pos++; value -= parseProduct() }
+                    else -> return value
+                }
+            }
+        }
+
+        val result = parseSum()
+        skipWs()
+        require(pos == cleaned.length) { "يوجد نص زائد في نهاية التعبير" }
+        require(result.isFinite()) { "نتيجة غير صالحة" }
+        return result
     }
 }
 
